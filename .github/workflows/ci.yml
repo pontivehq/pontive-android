@@ -47,9 +47,12 @@ jobs:
           mkdir -p "$ANDROID_AVD_HOME"
           echo no | "$SDK/avdmanager" create avd --name ci --package "$IMAGE" --device pixel_6
           "$ANDROID_HOME/emulator/emulator" -list-avds
+          ADB="$ANDROID_HOME/platform-tools/adb"
+          # Start adb first: it makes the host's adb key, which the emulator copies in as it
+          # launches. Started after, the device can boot without it and refuse adb as unauthorized.
+          "$ADB" start-server
           nohup "$ANDROID_HOME/emulator/emulator" -avd ci -no-window -no-audio -no-boot-anim -no-snapshot \
             -gpu swiftshader_indirect -accel on > emulator.log 2>&1 &
-          ADB="$ANDROID_HOME/platform-tools/adb"
           # Each wait is bounded, and a boot that fails shows the emulator's log.
           booted() {
             timeout 300 "$ADB" wait-for-device &&
@@ -94,4 +97,4 @@ jobs:
         if: failure()
         run: |
           tail -50 emulator.log || true
-          "$ANDROID_HOME/platform-tools/adb" logcat -d 2>/dev/null | grep -E 'TestRunner|AndroidRuntime|ActivityTaskManager.*START|pontive' | tail -80 || true
+          timeout 30 "$ANDROID_HOME/platform-tools/adb" logcat -d 2>/dev/null | grep -E 'TestRunner|AndroidRuntime|ActivityTaskManager.*START|pontive' | tail -80 || true
