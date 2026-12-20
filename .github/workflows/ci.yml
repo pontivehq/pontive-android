@@ -43,11 +43,20 @@ jobs:
           yes | "$SDK/sdkmanager" --licenses > /dev/null
           "$SDK/sdkmanager" --install emulator platform-tools "$IMAGE" > /dev/null
           echo no | "$SDK/avdmanager" create avd --name ci --package "$IMAGE" --device pixel_6
+          ls -l /dev/kvm
           nohup "$ANDROID_HOME/emulator/emulator" -avd ci -no-window -no-audio -no-boot-anim -no-snapshot \
-            -gpu swiftshader_indirect > emulator.log 2>&1 &
+            -gpu swiftshader_indirect -accel on > emulator.log 2>&1 &
           ADB="$ANDROID_HOME/platform-tools/adb"
-          "$ADB" wait-for-device
-          timeout 600 bash -c "until [ \"\$($ADB shell getprop sys.boot_completed | tr -d '\r')\" = 1 ]; do sleep 5; done"
+          # Each wait is bounded, and a boot that fails shows the emulator's log.
+          booted() {
+            timeout 300 "$ADB" wait-for-device &&
+            timeout 600 bash -c "until [ \"\$($ADB shell getprop sys.boot_completed 2>/dev/null | tr -d '\r')\" = 1 ]; do sleep 5; done"
+          }
+          if ! booted; then
+            echo "::error::The emulator did not boot"
+            cat emulator.log
+            exit 1
+          fi
           for s in window_animation_scale transition_animation_scale animator_duration_scale; do "$ADB" shell settings put global $s 0; done
           # Chrome's first-run screen would stand in for the page: the device tests make
           # Chrome the debug app, so it reads these flags.
