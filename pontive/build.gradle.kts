@@ -13,6 +13,11 @@ android {
         minSdk = 26
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         consumerProguardFiles("consumer-rules.pro")
+        // AGP would ask apps to compile against this library's own compileSdk (37). It uses
+        // nothing newer than its dependencies need (36), which is also Flutter's default.
+        aarMetadata {
+            minCompileSdk = 36
+        }
     }
 
     compileOptions {

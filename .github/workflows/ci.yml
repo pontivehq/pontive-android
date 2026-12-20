@@ -37,6 +37,11 @@ jobs:
 
       - name: Build, lint and JVM tests
         run: ./gradlew --no-daemon :pontive:assembleRelease :pontive:lintRelease :pontive:testDebugUnitTest
+      - name: Apps on compileSdk 36 can use it
+        run: |
+          # Flutter's default compileSdk: the AAR must not ask for more.
+          unzip -p pontive/build/outputs/aar/pontive-release.aar META-INF/com/android/build/gradle/aar-metadata.properties | tee aar-metadata
+          grep -qx 'minCompileSdk=36' aar-metadata
 
       - name: Start an emulator
         run: |
