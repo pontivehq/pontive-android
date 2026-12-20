@@ -19,6 +19,7 @@ import org.junit.Assert.assertNull
 import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
 import org.junit.Assume.assumeTrue
+import org.junit.Before
 import org.junit.Test
 import org.junit.runner.RunWith
 import java.io.File
@@ -99,7 +100,6 @@ class DeviceTest {
     @Test fun theBrowserReturnsTheRedirectItFollows() = runBlocking<Unit> {
         val server = InstrumentationRegistry.getArguments().getString("redirectServer")
         assumeTrue("no redirect server", server != null)
-        skipChromeFirstRun()
         ActivityScenario.launch(HostActivity::class.java).use { scenario ->
             lateinit var host: Activity
             scenario.onActivity { host = it }
@@ -131,7 +131,7 @@ class DeviceTest {
      * --disable-fre) only while it is the debug app, which installing the
      * tests clears: set it again, and restart Chrome so it reads the file.
      */
-    private fun skipChromeFirstRun() {
+    @Before fun skipChromeFirstRun() {
         val automation = InstrumentationRegistry.getInstrumentation().uiAutomation
         for (command in listOf("am set-debug-app --persistent com.android.chrome", "am force-stop com.android.chrome")) {
             automation.executeShellCommand(command).close()
@@ -147,8 +147,15 @@ class DeviceTest {
                 runCatching { BrowserWebAuthProvider.authenticate(host, "https://example.com/?flow=cancel", redirect, ephemeral = false) }
             }
             awaitBrowser()
-            UiDevice.getInstance(InstrumentationRegistry.getInstrumentation()).pressBack()
-            val outcome = withTimeout(15_000) { result.await() }
+            // Back until the page closes: one press can land while Chrome is still busy.
+            val device = UiDevice.getInstance(InstrumentationRegistry.getInstrumentation())
+            val outcome = withTimeout(30_000) {
+                while (!result.isCompleted) {
+                    device.pressBack()
+                    delay(2_000)
+                }
+                result.await()
+            }
             assertTrue("got ${outcome.exceptionOrNull()}", outcome.exceptionOrNull() is WebAuthException.UserCancelled)
         }
     }
