@@ -81,6 +81,10 @@ jobs:
           distribution: temurin
           java-version: 21
 
+      - name: Resolve the build's plugins
+        # The plugin repositories now and then fail a download (as on 0.1.1's first publish): retry that, and only that.
+        run: for attempt in 1 2 3; do ./gradlew --no-daemon help -q && break; [ $attempt = 3 ] && exit 1; sleep 20; done
+
       - name: Publish to Maven Central
         env:
           ORG_GRADLE_PROJECT_mavenCentralUsername: ${{ secrets.MAVEN_CENTRAL_USERNAME }}
