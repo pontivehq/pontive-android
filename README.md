@@ -36,7 +36,7 @@ In your app's `build.gradle.kts`:
 
 ```kotlin
 dependencies {
-    implementation("com.pontive.android:pontive:0.1.0") // x-release-please-version
+    implementation("com.pontive.android:pontive:0.1.1") // x-release-please-version
 }
 ```
 
