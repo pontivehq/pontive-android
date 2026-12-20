@@ -1,0 +1,7 @@
+<resources>
+    <!-- The SDK's activities draw nothing: the browser is what the user sees. -->
+    <style name="Pontive.Transparent" parent="android:Theme.Translucent.NoTitleBar">
+        <item name="android:windowAnimationStyle">@null</item>
+        <item name="android:windowNoTitle">true</item>
+    </style>
+</resources>

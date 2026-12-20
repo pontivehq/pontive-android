@@ -1,0 +1,9 @@
+<resources>
+    <!--
+    The app sets these in its own res/values (pontive-spec 64 §7.2), which
+    override these empty defaults: Configuration.fromResources reads them.
+    -->
+    <string name="pontive_issuer" translatable="false" />
+    <string name="pontive_client_id" translatable="false" />
+    <string name="pontive_redirect_uri" translatable="false" />
+</resources>

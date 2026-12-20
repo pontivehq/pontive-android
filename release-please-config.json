@@ -1,0 +1,19 @@
+{
+  "$schema": "https://raw.githubusercontent.com/googleapis/release-please/main/schemas/config.json",
+  "versioning": "always-bump-patch",
+  "release-type": "simple",
+  "include-component-in-tag": false,
+  "bump-minor-pre-major": true,
+  "packages": {
+    ".": {
+      "package-name": "pontive-android",
+      "changelog-path": "CHANGELOG.md",
+      "extra-files": [
+        "pontive/build.gradle.kts",
+        "pontive/src/main/kotlin/com/pontive/android/Version.kt",
+        "README.md"
+      ],
+      "initial-version": "0.1.0"
+    }
+  }
+}

@@ -1,0 +1,77 @@
+name: ci
+
+# Builds with warnings as errors and Android lint, runs the JVM tests, then the
+# device tests on an emulator: the Keystore store and the browser round trip
+# (pontive-spec 64 §7.7). One job, so the required status check is exactly
+# `check`. GitHub-owned actions only: the emulator is set up with the SDK's tools.
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    env:
+      IMAGE: system-images;android-36;google_apis_playstore;x86_64
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with:
+          distribution: temurin
+          java-version: 21
+
+      - name: Build, lint and JVM tests
+        run: ./gradlew --no-daemon :pontive:assembleRelease :pontive:lintRelease :pontive:testDebugUnitTest
+
+      - name: Start an emulator
+        run: |
+          # Let the runner use KVM.
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+          SDK="$ANDROID_HOME/cmdline-tools/latest/bin"
+          yes | "$SDK/sdkmanager" --licenses > /dev/null
+          "$SDK/sdkmanager" --install emulator platform-tools "$IMAGE" > /dev/null
+          echo no | "$SDK/avdmanager" create avd --name ci --package "$IMAGE" --device pixel_6
+          nohup "$ANDROID_HOME/emulator/emulator" -avd ci -no-window -no-audio -no-boot-anim -no-snapshot \
+            -gpu swiftshader_indirect > emulator.log 2>&1 &
+          ADB="$ANDROID_HOME/platform-tools/adb"
+          "$ADB" wait-for-device
+          timeout 600 bash -c "until [ \"\$($ADB shell getprop sys.boot_completed | tr -d '\r')\" = 1 ]; do sleep 5; done"
+          for s in window_animation_scale transition_animation_scale animator_duration_scale; do "$ADB" shell settings put global $s 0; done
+          # Chrome's first-run screen would stand in for the page: the device tests make
+          # Chrome the debug app, so it reads these flags.
+          "$ADB" shell 'echo "_ --disable-fre --no-default-browser-check --no-first-run" > /data/local/tmp/chrome-command-line'
+          echo "Android $("$ADB" shell getprop ro.build.version.release | tr -d '\r'), $("$ADB" shell dumpsys package com.android.chrome | grep -m1 versionName | tr -d ' \r')"
+
+      - name: Device tests
+        run: |
+          # The stand-in for the hosted page's redirect, reached from the emulator at 10.0.2.2.
+          python3 scripts/redirect-server.py 8765 &
+          ./gradlew --no-daemon :pontive:connectedDebugAndroidTest \
+            -Pandroid.testInstrumentationRunnerArguments.redirectServer=http://10.0.2.2:8765
+          # A run of no tests passes too: fail unless tests ran.
+          python3 - <<'PY'
+          import glob, re
+          tests = failures = skipped = 0
+          for path in glob.glob("pontive/build/outputs/androidTest-results/connected/**/TEST-*.xml", recursive=True):
+              m = re.search(r'tests="(\d+)" failures="(\d+)" errors="(\d+)" skipped="(\d+)"', open(path).read())
+              tests += int(m.group(1)); failures += int(m.group(2)) + int(m.group(3)); skipped += int(m.group(4))
+          print(f"{tests} device tests, {failures} failed, {skipped} skipped")
+          assert tests > 0 and failures == 0
+          assert skipped == 0, f"{skipped} device tests skipped"
+          PY
+
+      - name: Emulator log
+        if: failure()
+        run: tail -50 emulator.log || true
