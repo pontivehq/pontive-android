@@ -29,6 +29,11 @@ jobs:
         with:
           distribution: temurin
           java-version: 21
+          cache: gradle
+
+      - name: Resolve the build's plugins
+        # The plugin repositories now and then fail a download: retry that, and only that.
+        run: for attempt in 1 2 3; do ./gradlew --no-daemon help -q && break; [ $attempt = 3 ] && exit 1; sleep 20; done
 
       - name: Build, lint and JVM tests
         run: ./gradlew --no-daemon :pontive:assembleRelease :pontive:lintRelease :pontive:testDebugUnitTest
