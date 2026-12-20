@@ -29,6 +29,11 @@ jobs:
         with:
           distribution: temurin
           java-version: 21
+          cache: gradle
+
+      - name: Resolve the build's plugins
+        # The plugin repositories now and then fail a download: retry that, and only that.
+        run: for attempt in 1 2 3; do ./gradlew --no-daemon help -q && break; [ $attempt = 3 ] && exit 1; sleep 20; done
 
       - name: Build, lint and JVM tests
         run: ./gradlew --no-daemon :pontive:assembleRelease :pontive:lintRelease :pontive:testDebugUnitTest
@@ -42,12 +47,27 @@ jobs:
           SDK="$ANDROID_HOME/cmdline-tools/latest/bin"
           yes | "$SDK/sdkmanager" --licenses > /dev/null
           "$SDK/sdkmanager" --install emulator platform-tools "$IMAGE" > /dev/null
+          # One AVD folder for avdmanager and the emulator, which otherwise disagree on the runner.
+          export ANDROID_AVD_HOME="$RUNNER_TEMP/avd"
+          mkdir -p "$ANDROID_AVD_HOME"
           echo no | "$SDK/avdmanager" create avd --name ci --package "$IMAGE" --device pixel_6
-          nohup "$ANDROID_HOME/emulator/emulator" -avd ci -no-window -no-audio -no-boot-anim -no-snapshot \
-            -gpu swiftshader_indirect > emulator.log 2>&1 &
+          "$ANDROID_HOME/emulator/emulator" -list-avds
           ADB="$ANDROID_HOME/platform-tools/adb"
-          "$ADB" wait-for-device
-          timeout 600 bash -c "until [ \"\$($ADB shell getprop sys.boot_completed | tr -d '\r')\" = 1 ]; do sleep 5; done"
+          # Start adb first: it makes the host's adb key, which the emulator copies in as it
+          # launches. Started after, the device can boot without it and refuse adb as unauthorized.
+          "$ADB" start-server
+          nohup "$ANDROID_HOME/emulator/emulator" -avd ci -no-window -no-audio -no-boot-anim -no-snapshot \
+            -gpu swiftshader_indirect -accel on > emulator.log 2>&1 &
+          # Each wait is bounded, and a boot that fails shows the emulator's log.
+          booted() {
+            timeout 300 "$ADB" wait-for-device &&
+            timeout 600 bash -c "until [ \"\$($ADB shell getprop sys.boot_completed 2>/dev/null | tr -d '\r')\" = 1 ]; do sleep 5; done"
+          }
+          if ! booted; then
+            echo "::error::The emulator did not boot"
+            cat emulator.log
+            exit 1
+          fi
           for s in window_animation_scale transition_animation_scale animator_duration_scale; do "$ADB" shell settings put global $s 0; done
           # Chrome's first-run screen would stand in for the page: the device tests make
           # Chrome the debug app, so it reads these flags.
@@ -59,19 +79,27 @@ jobs:
           # The stand-in for the hosted page's redirect, reached from the emulator at 10.0.2.2.
           python3 scripts/redirect-server.py 8765 &
           ./gradlew --no-daemon :pontive:connectedDebugAndroidTest \
-            -Pandroid.testInstrumentationRunnerArguments.redirectServer=http://10.0.2.2:8765
+            -Pandroid.testInstrumentationRunnerArguments.redirectServer=http://10.0.2.2:8765 || failed=1
           # A run of no tests passes too: fail unless tests ran.
           python3 - <<'PY'
           import glob, re
           tests = failures = skipped = 0
           for path in glob.glob("pontive/build/outputs/androidTest-results/connected/**/TEST-*.xml", recursive=True):
-              m = re.search(r'tests="(\d+)" failures="(\d+)" errors="(\d+)" skipped="(\d+)"', open(path).read())
+              text = open(path).read()
+              m = re.search(r'tests="(\d+)" failures="(\d+)" errors="(\d+)" skipped="(\d+)"', text)
               tests += int(m.group(1)); failures += int(m.group(2)) + int(m.group(3)); skipped += int(m.group(4))
+              # Name each failing test and its error, which Gradle's output leaves in the report.
+              for case in re.finditer(r'<testcase name="([^"]+)"[^>]*>\s*<(failure|error)[^>]*>(.*?)</\2>', text, re.S):
+                  print(f"::error title={case.group(1)}::{case.group(3).strip().splitlines()[0][:300]}")
+                  print("\n".join(case.group(3).strip().splitlines()[:15]))
           print(f"{tests} device tests, {failures} failed, {skipped} skipped")
           assert tests > 0 and failures == 0
           assert skipped == 0, f"{skipped} device tests skipped"
           PY
+          [ -z "${failed:-}" ]
 
-      - name: Emulator log
+      - name: Emulator and device logs
         if: failure()
-        run: tail -50 emulator.log || true
+        run: |
+          tail -50 emulator.log || true
+          timeout 30 "$ANDROID_HOME/platform-tools/adb" logcat -d 2>/dev/null | grep -E 'TestRunner|AndroidRuntime|ActivityTaskManager.*START|pontive' | tail -80 || true

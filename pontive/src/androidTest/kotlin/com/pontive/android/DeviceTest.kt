@@ -7,17 +7,22 @@ import android.os.Bundle
 import androidx.test.core.app.ActivityScenario
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
+import androidx.test.runner.lifecycle.ActivityLifecycleMonitorRegistry
+import androidx.test.runner.lifecycle.Stage
+import androidx.test.uiautomator.By
 import androidx.test.uiautomator.UiDevice
 import com.pontive.android.internal.BrowserWebAuthProvider
 import kotlinx.coroutines.async
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
+import kotlinx.coroutines.withTimeoutOrNull
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
 import org.junit.Assume.assumeTrue
+import org.junit.Before
 import org.junit.Test
 import org.junit.runner.RunWith
 import java.io.File
@@ -79,13 +84,14 @@ class DeviceTest {
                 BrowserWebAuthProvider.authenticate(host, "https://example.com/?flow=test", redirect, ephemeral = false)
             }
             // Let the browser open, then come back the way the hosted page does.
-            delay(4000)
+            awaitBrowser()
             context.startActivity(
                 Intent(Intent.ACTION_VIEW, Uri.parse("$redirect?code=c_1&state=s_1"))
                     .addCategory(Intent.CATEGORY_BROWSABLE)
                     .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
             )
             assertEquals("$redirect?code=c_1&state=s_1", withTimeout(15_000) { result.await() })
+            awaitInFront(host)
         }
     }
 
@@ -98,7 +104,6 @@ class DeviceTest {
     @Test fun theBrowserReturnsTheRedirectItFollows() = runBlocking<Unit> {
         val server = InstrumentationRegistry.getArguments().getString("redirectServer")
         assumeTrue("no redirect server", server != null)
-        skipChromeFirstRun()
         ActivityScenario.launch(HostActivity::class.java).use { scenario ->
             lateinit var host: Activity
             scenario.onActivity { host = it }
@@ -108,7 +113,39 @@ class DeviceTest {
                 BrowserWebAuthProvider.authenticate(host, url, redirect, ephemeral = false)
             }
             assertEquals(target, result)
+            awaitInFront(host)
         }
+    }
+
+    /**
+     * Waits until the app's activity is resumed again once the browser has
+     * gone, so the scenario closes it from a known state: on a slow emulator
+     * the browser's tab can still be leaving when the sign-in has returned.
+     */
+    private suspend fun awaitInFront(host: Activity) {
+        val instrumentation = InstrumentationRegistry.getInstrumentation()
+        var stage: Stage? = null
+        val resumed = withTimeoutOrNull(15_000) {
+            while (true) {
+                instrumentation.runOnMainSync { stage = ActivityLifecycleMonitorRegistry.getInstance().getLifecycleStageOf(host) }
+                if (stage == Stage.RESUMED) break
+                delay(200)
+            }
+        }
+        assertTrue("the app's activity stayed $stage after the browser closed", resumed != null)
+    }
+
+    /**
+     * Waits until the browser is in front, as a fixed wait was too short on a
+     * slow emulator, then lets its page settle. Suspends, so the sign-in's own
+     * coroutine on this runBlocking loop keeps running meanwhile.
+     */
+    private suspend fun awaitBrowser() {
+        val device = UiDevice.getInstance(InstrumentationRegistry.getInstrumentation())
+        withTimeout(30_000) {
+            while (!device.hasObject(By.pkg("com.android.chrome"))) delay(250)
+        }
+        delay(1_500)
     }
 
     /**
@@ -117,7 +154,7 @@ class DeviceTest {
      * --disable-fre) only while it is the debug app, which installing the
      * tests clears: set it again, and restart Chrome so it reads the file.
      */
-    private fun skipChromeFirstRun() {
+    @Before fun skipChromeFirstRun() {
         val automation = InstrumentationRegistry.getInstrumentation().uiAutomation
         for (command in listOf("am set-debug-app --persistent com.android.chrome", "am force-stop com.android.chrome")) {
             automation.executeShellCommand(command).close()
@@ -132,10 +169,18 @@ class DeviceTest {
             val result = async {
                 runCatching { BrowserWebAuthProvider.authenticate(host, "https://example.com/?flow=cancel", redirect, ephemeral = false) }
             }
-            delay(4000)
-            UiDevice.getInstance(InstrumentationRegistry.getInstrumentation()).pressBack()
-            val outcome = withTimeout(15_000) { result.await() }
+            awaitBrowser()
+            // Back until the page closes: one press can land while Chrome is still busy.
+            val device = UiDevice.getInstance(InstrumentationRegistry.getInstrumentation())
+            val outcome = withTimeout(30_000) {
+                while (!result.isCompleted) {
+                    device.pressBack()
+                    delay(2_000)
+                }
+                result.await()
+            }
             assertTrue("got ${outcome.exceptionOrNull()}", outcome.exceptionOrNull() is WebAuthException.UserCancelled)
+            awaitInFront(host)
         }
     }
 
