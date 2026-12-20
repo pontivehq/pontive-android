@@ -42,8 +42,11 @@ jobs:
           SDK="$ANDROID_HOME/cmdline-tools/latest/bin"
           yes | "$SDK/sdkmanager" --licenses > /dev/null
           "$SDK/sdkmanager" --install emulator platform-tools "$IMAGE" > /dev/null
+          # One AVD folder for avdmanager and the emulator, which otherwise disagree on the runner.
+          export ANDROID_AVD_HOME="$RUNNER_TEMP/avd"
+          mkdir -p "$ANDROID_AVD_HOME"
           echo no | "$SDK/avdmanager" create avd --name ci --package "$IMAGE" --device pixel_6
-          ls -l /dev/kvm
+          "$ANDROID_HOME/emulator/emulator" -list-avds
           nohup "$ANDROID_HOME/emulator/emulator" -avd ci -no-window -no-audio -no-boot-anim -no-snapshot \
             -gpu swiftshader_indirect -accel on > emulator.log 2>&1 &
           ADB="$ANDROID_HOME/platform-tools/adb"
