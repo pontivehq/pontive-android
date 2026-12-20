@@ -71,19 +71,27 @@ jobs:
           # The stand-in for the hosted page's redirect, reached from the emulator at 10.0.2.2.
           python3 scripts/redirect-server.py 8765 &
           ./gradlew --no-daemon :pontive:connectedDebugAndroidTest \
-            -Pandroid.testInstrumentationRunnerArguments.redirectServer=http://10.0.2.2:8765
+            -Pandroid.testInstrumentationRunnerArguments.redirectServer=http://10.0.2.2:8765 || failed=1
           # A run of no tests passes too: fail unless tests ran.
           python3 - <<'PY'
           import glob, re
           tests = failures = skipped = 0
           for path in glob.glob("pontive/build/outputs/androidTest-results/connected/**/TEST-*.xml", recursive=True):
-              m = re.search(r'tests="(\d+)" failures="(\d+)" errors="(\d+)" skipped="(\d+)"', open(path).read())
+              text = open(path).read()
+              m = re.search(r'tests="(\d+)" failures="(\d+)" errors="(\d+)" skipped="(\d+)"', text)
               tests += int(m.group(1)); failures += int(m.group(2)) + int(m.group(3)); skipped += int(m.group(4))
+              # Name each failing test and its error, which Gradle's output leaves in the report.
+              for case in re.finditer(r'<testcase name="([^"]+)"[^>]*>\s*<(failure|error)[^>]*>(.*?)</\2>', text, re.S):
+                  print(f"::error title={case.group(1)}::{case.group(3).strip().splitlines()[0][:300]}")
+                  print("\n".join(case.group(3).strip().splitlines()[:15]))
           print(f"{tests} device tests, {failures} failed, {skipped} skipped")
           assert tests > 0 and failures == 0
           assert skipped == 0, f"{skipped} device tests skipped"
           PY
+          [ -z "${failed:-}" ]
 
-      - name: Emulator log
+      - name: Emulator and device logs
         if: failure()
-        run: tail -50 emulator.log || true
+        run: |
+          tail -50 emulator.log || true
+          "$ANDROID_HOME/platform-tools/adb" logcat -d 2>/dev/null | grep -E 'TestRunner|AndroidRuntime|ActivityTaskManager.*START|pontive' | tail -80 || true

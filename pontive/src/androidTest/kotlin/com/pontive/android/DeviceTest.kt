@@ -7,6 +7,7 @@ import android.os.Bundle
 import androidx.test.core.app.ActivityScenario
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
+import androidx.test.uiautomator.By
 import androidx.test.uiautomator.UiDevice
 import com.pontive.android.internal.BrowserWebAuthProvider
 import kotlinx.coroutines.async
@@ -79,7 +80,7 @@ class DeviceTest {
                 BrowserWebAuthProvider.authenticate(host, "https://example.com/?flow=test", redirect, ephemeral = false)
             }
             // Let the browser open, then come back the way the hosted page does.
-            delay(4000)
+            awaitBrowser()
             context.startActivity(
                 Intent(Intent.ACTION_VIEW, Uri.parse("$redirect?code=c_1&state=s_1"))
                     .addCategory(Intent.CATEGORY_BROWSABLE)
@@ -112,6 +113,19 @@ class DeviceTest {
     }
 
     /**
+     * Waits until the browser is in front, as a fixed wait was too short on a
+     * slow emulator, then lets its page settle. Suspends, so the sign-in's own
+     * coroutine on this runBlocking loop keeps running meanwhile.
+     */
+    private suspend fun awaitBrowser() {
+        val device = UiDevice.getInstance(InstrumentationRegistry.getInstrumentation())
+        withTimeout(30_000) {
+            while (!device.hasObject(By.pkg("com.android.chrome"))) delay(250)
+        }
+        delay(1_500)
+    }
+
+    /**
      * A new emulator's Chrome opens its first-run screen in place of the page.
      * Chrome reads /data/local/tmp/chrome-command-line (written by CI, with
      * --disable-fre) only while it is the debug app, which installing the
@@ -132,7 +146,7 @@ class DeviceTest {
             val result = async {
                 runCatching { BrowserWebAuthProvider.authenticate(host, "https://example.com/?flow=cancel", redirect, ephemeral = false) }
             }
-            delay(4000)
+            awaitBrowser()
             UiDevice.getInstance(InstrumentationRegistry.getInstrumentation()).pressBack()
             val outcome = withTimeout(15_000) { result.await() }
             assertTrue("got ${outcome.exceptionOrNull()}", outcome.exceptionOrNull() is WebAuthException.UserCancelled)
