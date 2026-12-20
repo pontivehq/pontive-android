@@ -7,6 +7,8 @@ import android.os.Bundle
 import androidx.test.core.app.ActivityScenario
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
+import androidx.test.runner.lifecycle.ActivityLifecycleMonitorRegistry
+import androidx.test.runner.lifecycle.Stage
 import androidx.test.uiautomator.By
 import androidx.test.uiautomator.UiDevice
 import com.pontive.android.internal.BrowserWebAuthProvider
@@ -14,6 +16,7 @@ import kotlinx.coroutines.async
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
+import kotlinx.coroutines.withTimeoutOrNull
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertThrows
@@ -88,6 +91,7 @@ class DeviceTest {
                     .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
             )
             assertEquals("$redirect?code=c_1&state=s_1", withTimeout(15_000) { result.await() })
+            awaitInFront(host)
         }
     }
 
@@ -109,7 +113,26 @@ class DeviceTest {
                 BrowserWebAuthProvider.authenticate(host, url, redirect, ephemeral = false)
             }
             assertEquals(target, result)
+            awaitInFront(host)
         }
+    }
+
+    /**
+     * Waits until the app's activity is resumed again once the browser has
+     * gone, so the scenario closes it from a known state: on a slow emulator
+     * the browser's tab can still be leaving when the sign-in has returned.
+     */
+    private suspend fun awaitInFront(host: Activity) {
+        val instrumentation = InstrumentationRegistry.getInstrumentation()
+        var stage: Stage? = null
+        val resumed = withTimeoutOrNull(15_000) {
+            while (true) {
+                instrumentation.runOnMainSync { stage = ActivityLifecycleMonitorRegistry.getInstance().getLifecycleStageOf(host) }
+                if (stage == Stage.RESUMED) break
+                delay(200)
+            }
+        }
+        assertTrue("the app's activity stayed $stage after the browser closed", resumed != null)
     }
 
     /**
@@ -157,6 +180,7 @@ class DeviceTest {
                 result.await()
             }
             assertTrue("got ${outcome.exceptionOrNull()}", outcome.exceptionOrNull() is WebAuthException.UserCancelled)
+            awaitInFront(host)
         }
     }
 
